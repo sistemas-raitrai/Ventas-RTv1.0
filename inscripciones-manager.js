@@ -3,7 +3,7 @@ import {
   updateDoc, setDoc, serverTimestamp, deleteField
 } from "https://www.gstatic.com/firebasejs/11.7.3/firebase-firestore.js";
 
-const PUBLIC_FORM_URL = "https://sistemas-raitrai.github.io/Ventas-RT/inscripcion.html";
+import { construirEnlaceInscripcion, construirEnlaceNominaPublica } from "./enlaces-publicos.js";
 const ALERTAS_INSCRIPCIONES_COLLECTION = "ventas_alertas_inscripciones";
 
 export function crearInscripcionesManager({ db, usuario = {}, onChange = null } = {}) {
@@ -221,8 +221,16 @@ export function crearInscripcionesManager({ db, usuario = {}, onChange = null } 
 
   function obtenerEstadoFases(grupoCtx, origen = "inscripcion_inicial") {
     const g = grupoCtx.data || {};
-    const fasePrincipal = normalizar(g.inscripcion?.faseActual || g.inscripcionEstado || "");
+    const fasePrincipal = normalizar(
+      g.inscripcion?.faseActual || g.inscripcionEstado || g.inscripcion?.estado || g.faseInscripcion || ""
+    );
     const principalActivo = g.inscripcionHabilitada === true && fasePrincipal !== "cerrada";
+    const tokenPrincipal = texto(g.tokenInscripcion || g.inscripcion?.tokenActual);
+
+    const nuevos = estadoSecundario(g.inscripcionNuevos, "nuevo_ingreso", "Nuevo ingreso");
+    const listaEspera = estadoSecundario(g.inscripcionListaEspera, "lista_espera", "Lista de espera");
+    const liberados = estadoSecundario(g.inscripcionLiberados, "liberados", "Cupos liberados");
+    const tokenLiberados = texto(g.tokenInscripcionLiberados || liberados.token);
 
     return {
       origen,
@@ -231,15 +239,24 @@ export function crearInscripcionesManager({ db, usuario = {}, onChange = null } 
         label: origen === "sistema_pagos" ? "Nómina final / ficha médica" : "Inscripción inicial",
         activo: principalActivo,
         fase: fasePrincipal,
-        token: texto(g.tokenInscripcion || g.inscripcion?.tokenActual),
-        link: texto(g.linkInscripcion || g.inscripcion?.linkActual)
+        token: tokenPrincipal,
+        link: principalActivo
+          ? construirEnlaceInscripcion(grupoCtx.docId, fasePrincipal || "normal", tokenPrincipal)
+          : ""
       },
-      nuevos: estadoSecundario(g.inscripcionNuevos, "nuevo_ingreso", "Nuevo ingreso"),
-      listaEspera: estadoSecundario(g.inscripcionListaEspera, "lista_espera", "Lista de espera"),
+      nuevos: {
+        ...nuevos,
+        link: construirEnlaceInscripcion(grupoCtx.docId, nuevos.clave, nuevos.token)
+      },
+      listaEspera: {
+        ...listaEspera,
+        link: construirEnlaceInscripcion(grupoCtx.docId, listaEspera.clave, listaEspera.token)
+      },
       liberados: {
-        ...estadoSecundario(g.inscripcionLiberados, "liberados", "Cupos liberados"),
-        activo: g.linkLiberadosActivo === true || g.inscripcionLiberados?.activo === true,
-        token: texto(g.tokenInscripcionLiberados || g.inscripcionLiberados?.tokenActual)
+        ...liberados,
+        activo: g.linkLiberadosActivo === true || liberados.activo,
+        token: tokenLiberados,
+        link: construirEnlaceInscripcion(grupoCtx.docId, liberados.clave, tokenLiberados)
       }
     };
   }
@@ -311,10 +328,7 @@ export function crearInscripcionesManager({ db, usuario = {}, onChange = null } 
     const token =
       generarToken();
   
-    const link =
-      `${PUBLIC_FORM_URL}?token=${encodeURIComponent(
-        token
-      )}`;
+    const link = construirEnlaceInscripcion(grupoCtx.docId, clave, token);
   
     const auditoria = {
       actualizadoPor:
@@ -3260,14 +3274,7 @@ export function crearInscripcionesManager({ db, usuario = {}, onChange = null } 
   }
 
   function getLinkNominaPublica(token = "") {
-    const tokenLimpio = texto(token);
-  
-    if (!tokenLimpio) return "";
-  
-    return `${location.origin}${location.pathname.replace(
-      /gestion-nomina\.html$/i,
-      "nomina.html"
-    )}?t=${encodeURIComponent(tokenLimpio)}`;
+    return construirEnlaceNominaPublica(token);
   }
   
   function obtenerEstadoNominaPublica(grupoCtx = {}) {
@@ -3278,7 +3285,7 @@ export function crearInscripcionesManager({ db, usuario = {}, onChange = null } 
     return {
       activo: info.activo === true && !!token,
       token,
-      link: texto(info.link) || getLinkNominaPublica(token)
+      link: getLinkNominaPublica(token)
     };
   }
   
@@ -3746,7 +3753,7 @@ export const camposPasajero = {
 };
 
 function mapGrupo(snap) { return { docId: snap.id, groupId: String(snap.data()?.idGrupo || snap.id), data: snap.data() || {} }; }
-function estadoSecundario(data = {}, clave, label) { return { clave, label, activo: data?.activo === true, token: texto(data?.tokenActual), link: texto(data?.linkActual) }; }
+function estadoSecundario(data = {}, clave, label) { return { clave, label, activo: data?.activo === true, token: texto(data?.tokenActual) }; }
 function campoFase(clave) { if (clave === "nuevo_ingreso") return "inscripcionNuevos"; if (clave === "lista_espera") return "inscripcionListaEspera"; if (clave === "liberados") return "inscripcionLiberados"; throw new Error("Fase inválida."); }
 function generarToken() { const bytes = new Uint8Array(24); crypto.getRandomValues(bytes); return [...bytes].map(b => b.toString(16).padStart(2, "0")).join(""); }
 function noEliminada(i) { const e = normalizar(i?.privacidad?.estado); return e !== "eliminada_logica" && e !== "archivada"; }
