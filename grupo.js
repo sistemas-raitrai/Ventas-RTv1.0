@@ -1,3 +1,5 @@
+import { construirEnlaceInscripcion, construirEnlaceNominaPublica } from "./enlaces-publicos.js";
+
 import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.7.3/firebase-auth.js";
 import {
   collection,
@@ -2157,53 +2159,35 @@ function esAdminOSupervisionInscripcion() {
 }
 
 function getEstadoNuevosIngresos() {
-  const data =
-    state.group?.inscripcionNuevos || {};
+  const data = state.group?.inscripcionNuevos || {};
+  const token = cleanText(data.tokenActual || "");
 
   return {
     activo: data.activo === true,
-    token: cleanText(
-      data.tokenActual || ""
-    ),
-    link: cleanText(
-      data.linkActual || ""
-    )
+    token,
+    link: getInscripcionPublicLink(token, "nuevos")
   };
 }
 
 function getEstadoListaEsperaLink() {
-  const data =
-    state.group?.inscripcionListaEspera || {};
+  const data = state.group?.inscripcionListaEspera || {};
+  const token = cleanText(data.tokenActual || "");
 
   return {
     activo: data.activo === true,
-    token: cleanText(
-      data.tokenActual || ""
-    ),
-    link: cleanText(
-      data.linkActual || ""
-    )
+    token,
+    link: getInscripcionPublicLink(token, "lista_espera")
   };
 }
 
 function getEstadoLiberadosLink() {
-  const data =
-    state.group?.inscripcionLiberados || {};
+  const data = state.group?.inscripcionLiberados || {};
+  const token = cleanText(state.group?.tokenInscripcionLiberados || data.tokenActual || "");
 
   return {
-    activo:
-      state.group?.linkLiberadosActivo === true ||
-      data.activo === true,
-
-    token: cleanText(
-      state.group?.tokenInscripcionLiberados ||
-      data.tokenActual ||
-      ""
-    ),
-
-    link: cleanText(
-      data.linkActual || ""
-    )
+    activo: state.group?.linkLiberadosActivo === true || data.activo === true,
+    token,
+    link: getInscripcionPublicLink(token, "liberado")
   };
 }
 
@@ -7103,14 +7087,8 @@ function generateInscripcionToken(length = 32) {
   return out;
 }
 
-function getInscripcionBaseUrl() {
-  return new URL("inscripcion.html", window.location.href).href.split("?")[0];
-}
-
-function getInscripcionPublicLink(groupId, token, fase = "normal") {
-  const base = getInscripcionBaseUrl();
-
-  return `${base}?grupo=${encodeURIComponent(groupId)}&fase=${encodeURIComponent(fase)}&token=${encodeURIComponent(token)}`;
+function getInscripcionPublicLink(token, fase = "normal") {
+  return construirEnlaceInscripcion(state.groupDocId, fase, token);
 }
 
 function abrirModalConfirmacionPolera(fase = "normal") {
@@ -7422,7 +7400,7 @@ async function cambiarFaseInscripcion(
     if (!ok) return;
   }
 
-  const link = getInscripcionPublicLink(state.groupId, tokenInscripcion, faseNormalizada);
+  const link = getInscripcionPublicLink(tokenInscripcion, faseNormalizada);
 
   const patch = {
     inscripcionHabilitada: true,
@@ -7582,9 +7560,7 @@ async function copiarLinkLiberados() {
   */
   if (!link && estado.token) {
     link =
-      getInscripcionPublicLink(
-        state.groupId,
-        estado.token,
+      getInscripcionPublicLink(estado.token,
         "liberado"
       );
   }
@@ -7621,9 +7597,7 @@ async function abrirNuevosIngresos() {
     generateInscripcionToken(32);
 
   const link =
-    getInscripcionPublicLink(
-      state.groupId,
-      token,
+    getInscripcionPublicLink(token,
       "nuevos"
     );
 
@@ -7815,9 +7789,7 @@ async function abrirListaEspera() {
     generateInscripcionToken(32);
 
   const link =
-    getInscripcionPublicLink(
-      state.groupId,
-      token,
+    getInscripcionPublicLink(token,
       "lista_espera"
     );
 
@@ -8008,9 +7980,7 @@ async function crearLinkLiberados() {
     generateInscripcionToken(32);
 
   const link =
-    getInscripcionPublicLink(
-      state.groupId,
-      token,
+    getInscripcionPublicLink(token,
       "liberado"
     );
 
@@ -13000,9 +12970,11 @@ async function copyGroupInscripcionLink() {
     return;
   }
 
+  const token = cleanText(state.group?.tokenInscripcion || state.group?.inscripcion?.tokenActual || "");
+
   if (
     state.group?.inscripcionHabilitada !== true ||
-    !state.group?.tokenInscripcion
+    !token
   ) {
     alert(
       "Este grupo todavía no tiene un proceso principal habilitado."
@@ -13020,9 +12992,7 @@ async function copyGroupInscripcionLink() {
     getInscripcionFaseLabel(fase);
 
   const link =
-    getInscripcionPublicLink(
-      state.groupId,
-      state.group.tokenInscripcion,
+    getInscripcionPublicLink(token,
       fase
     );
 
@@ -13206,7 +13176,7 @@ async function resetearCicloInscripcion() {
 
   try {
     const tokenNuevo = generateInscripcionToken(32);
-    const linkNuevo = getInscripcionPublicLink(state.groupId, tokenNuevo, faseNueva);
+    const linkNuevo = getInscripcionPublicLink(tokenNuevo, faseNueva);
     const archivoId = `reset_${state.groupId}_${Date.now()}`;
 
     if (debeArchivar && totalInscritos) {
@@ -21137,7 +21107,7 @@ function getPublicDateTimeMs(value) {
 }
 
 function getNominaPublicaLink(token = "") {
-  return `${location.origin}${location.pathname.replace(/grupo\.html$/i, "nomina.html")}?t=${encodeURIComponent(token)}`;
+  return construirEnlaceNominaPublica(token);
 }
 
 async function generarLinkNominaPublica() {
