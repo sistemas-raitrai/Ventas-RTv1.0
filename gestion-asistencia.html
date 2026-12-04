@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gestionar asistencia médica | Sistema Ventas RT</title>
+  <style>
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; background: #f7f4fa; color: #291b36; font: 15px/1.5 system-ui, sans-serif; }
+    main { max-width: 1080px; margin: auto; padding: 24px 16px; }
+    h1, h2 { line-height: 1.2; }
+    section { background: white; border: 1px solid #e5dceb; padding: 18px; margin: 16px 0; border-radius: 12px; }
+    a { color: #542784; }
+    button, input, select { font: inherit; }
+    input, select { padding: 7px 9px; border: 1px solid #a798b1; border-radius: 6px; max-width: 100%; }
+    button { background: #542784; color: white; border: 0; border-radius: 7px; padding: 8px 12px; cursor: pointer; }
+    button:disabled { opacity: .55; cursor: default; }
+    fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+    .fila { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+    .fila label { display: grid; gap: 4px; }
+    .tabla { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; text-align: left; }
+    th, td { padding: 8px; border-bottom: 1px solid #ece5ef; }
+    #estado[data-error="true"] { color: #9a1727; }
+    #revision { max-height: 340px; overflow: auto; margin: 12px 0; padding: 12px; background: #f7f4fa; }
+  </style>
+  <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script type="module" src="./gestion-asistencia.js"></script>
+</head>
+<body>
+  <main>
+    <a id="volver" href="./gestion-nomina.html">Volver a Gestión Nómina</a>
+    <h1>Gestionar asistencia médica</h1>
+    <p id="grupo"></p>
+    <p id="estado" role="status" aria-live="polite">Comprobando sesión…</p>
+    <form id="formulario" hidden>
+      <fieldset id="controles">
+        <section>
+          <h2>Seguro médico</h2>
+          <p id="seguroActual"></p>
+          <div class="fila">
+            <label>Compañía o plan
+              <input id="compania" list="opciones" maxlength="120" autocomplete="off">
+            </label>
+            <datalist id="opciones">
+              <option value="ASSIST CARD"></option>
+              <option value="ASSIST CARD 60"></option>
+              <option value="UNIVERSAL ASSISTANCE"></option>
+            </datalist>
+            <label id="campoGrupal" hidden>Código grupal
+              <input id="codigoGrupal" maxlength="120" autocomplete="off">
+            </label>
+          </div>
+        </section>
+        <section id="importacion" hidden>
+          <h2>Importar códigos de Assist Card</h2>
+          <p>Usa las columnas Nombres, Apellidos, RUT y Código de asistencia. Si hay ceros iniciales, guarda el código como texto en Excel.</p>
+          <div class="fila">
+            <button type="button" id="plantilla">Descargar plantilla Excel</button>
+            <label>Archivo Excel <input id="excel" type="file" accept=".xlsx,.xls"></label>
+          </div>
+          <div id="revision" hidden>
+            <p id="resumenExcel"></p>
+            <ul id="detalleExcel"></ul>
+            <button type="button" id="aplicar">Aplicar coincidencias al formulario</button>
+            <button type="button" id="descartar">Descartar vista previa</button>
+          </div>
+        </section>
+        <section>
+          <h2>Viajeros confirmados</h2>
+          <p id="resumen" aria-live="polite"></p>
+          <div class="tabla">
+            <table>
+              <thead><tr><th scope="col">Pasajero</th><th scope="col">Documento</th><th scope="col">Código de asistencia</th></tr></thead>
+              <tbody id="pasajeros"></tbody>
+            </table>
+          </div>
+        </section>
+        <button id="guardar" type="submit">Guardar asistencia médica</button>
+      </fieldset>
+    </form>
+  </main>
+</body>
+</html>
