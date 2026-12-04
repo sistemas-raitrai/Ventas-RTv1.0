@@ -54,14 +54,14 @@
           </div>
         </section>
         <section aria-labelledby="tituloDocumento">
-          <h2 id="tituloDocumento">Documento PDF de asistencia</h2>
+          <h2 id="tituloDocumento">Documentos PDF de asistencia</h2>
+          <ul id="documentosPdf" hidden></ul>
           <p id="estadoPdf" role="status" aria-live="polite"></p>
           <div class="fila">
-            <label>Seleccionar PDF
-              <input id="archivoPdf" type="file" accept=".pdf,application/pdf" disabled>
+            <label>Seleccionar PDFs
+              <input id="archivoPdf" type="file" accept=".pdf,application/pdf" multiple disabled>
             </label>
-            <button id="subirPdf" type="button" disabled>Adjuntar PDF</button>
-            <button id="abrirPdf" type="button" hidden>Abrir PDF</button>
+            <button id="subirPdf" type="button" disabled>Adjuntar PDFs</button>
             <button id="revisarPdf" type="button" hidden>Volver a comprobar</button>
           </div>
         </section>
