@@ -53,6 +53,18 @@
             </label>
           </div>
         </section>
+        <section aria-labelledby="tituloDocumento">
+          <h2 id="tituloDocumento">Documento PDF de asistencia</h2>
+          <p id="estadoPdf" role="status" aria-live="polite"></p>
+          <div class="fila">
+            <label>Seleccionar PDF
+              <input id="archivoPdf" type="file" accept=".pdf,application/pdf" disabled>
+            </label>
+            <button id="subirPdf" type="button" disabled>Adjuntar PDF</button>
+            <button id="abrirPdf" type="button" hidden>Abrir PDF</button>
+            <button id="revisarPdf" type="button" hidden>Volver a comprobar</button>
+          </div>
+        </section>
         <section id="importacion" hidden>
           <h2>Importar códigos de Assist Card</h2>
           <p>Usa las columnas Nombres, Apellidos, RUT y Código de asistencia. Si hay ceros iniciales, guarda el código como texto en Excel.</p>
