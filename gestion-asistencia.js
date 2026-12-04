@@ -14,6 +14,7 @@ import {
   getStorage, ref as refStorage, getMetadata, listAll, uploadBytes, getBlob, deleteObject
 } from "https://www.gstatic.com/firebasejs/11.7.3/firebase-storage.js";
 
+const CLAVE_CODIGO_COORDINADOR = "coordinador_grupo";
 const LIMITE_PDF = 20 * 1024 * 1024;
 const COLECCION = "ventas_asistencia_medica";
 const COLUMNAS = ["Nombres", "Apellidos", "RUT", "Código de asistencia"];
@@ -135,6 +136,12 @@ function celda(fila, contenido) {
 function renderizar() {
   const modalidad = proveedor($("compania").value);
   $("campoGrupal").hidden = modalidad !== "universal";
+  $("campoCodigoCoordinador").hidden = modalidad !== "assist_card";
+  $("codigoCoordinador").value = contexto.individuales[CLAVE_CODIGO_COORDINADOR] || "";
+  $("estadoCoordinador").hidden = modalidad === "assist_card";
+  $("estadoCoordinador").textContent = modalidad === "universal"
+    ? "Código grupal: " + (texto($("codigoGrupal").value) || "Pendiente")
+    : "Selecciona una compañía para asignar el código.";
   $("importacion").hidden = modalidad !== "assist_card";
   $("guardar").disabled = !modalidad;
   $("guardar").textContent = "Guardar asistencia médica";
@@ -603,6 +610,10 @@ $("compania").addEventListener("input", () => {
   renderizar();
 });
 $("codigoGrupal").addEventListener("input", renderizar);
+$("codigoCoordinador").addEventListener("input", (event) => {
+  if (!contexto || proveedor($("compania").value) !== "assist_card") return;
+  contexto.individuales[CLAVE_CODIGO_COORDINADOR] = texto(event.target.value);
+});
 $("plantilla").addEventListener("click", () => {
   try { descargarPlantilla(); } catch (error) { informarError(error); }
 });
