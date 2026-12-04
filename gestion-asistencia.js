@@ -11,7 +11,6 @@ import {
 } from "https://www.gstatic.com/firebasejs/11.7.3/firebase-firestore.js";
 
 const COLECCION = "ventas_asistencia_medica";
-const CUENTAS = new Set(["sistemas@raitrai.cl", "administracion@raitrai.cl"]);
 const COLUMNAS = ["Nombres", "Apellidos", "RUT", "Código de asistencia"];
 const $ = (id) => document.getElementById(id);
 const texto = (valor) => String(valor ?? "").trim();
@@ -170,9 +169,6 @@ function limpiarRevision() {
 
 async function iniciar(user, revisionSesion) {
   if (!user) throw new Error("Inicia sesión en Sistema Ventas RT para continuar.");
-  if (!user.emailVerified || !CUENTAS.has(user.email)) {
-    throw new Error("Esta cuenta no tiene acceso a la gestión de asistencia médica.");
-  }
   const id = texto(new URLSearchParams(location.search).get("id"));
   if (!id || id.includes("/")) throw new Error("Abre esta pantalla desde el detalle de Gestión Nómina.");
   $("volver").href = "./gestion-nomina.html?grupo=" + encodeURIComponent(id);
