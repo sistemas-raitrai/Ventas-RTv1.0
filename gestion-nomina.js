@@ -1952,6 +1952,9 @@ function bindEvents() {
       "click",
       abrirGestionPulseras
     );
+
+  $("btnGestionarAsistencia")
+    ?.addEventListener("click", abrirGestionAsistencia);
   
   document
     .querySelectorAll(
@@ -6155,6 +6158,9 @@ $("btnGestionarPulseras")
     "hidden",
     !puedeAdministrar
   );
+
+  $("btnGestionarAsistencia")
+    ?.classList.toggle("hidden", !puedeGestionarAsistencia());
 
   /*
     CARGADO A PAGOS
@@ -12209,6 +12215,32 @@ function abrirFichasMedicasGrupo() {
     `fichas-medicas-grupo.html?id=${encodeURIComponent(
       idGrupo
     )}`,
+    "_blank",
+    "noopener"
+  );
+}
+
+function puedeGestionarAsistencia() {
+  const cuenta = auth.currentUser;
+  return cuenta?.emailVerified === true &&
+    ["sistemas@raitrai.cl", "administracion@raitrai.cl"].includes(cuenta.email);
+}
+
+function abrirGestionAsistencia() {
+  if (!puedeGestionarAsistencia()) {
+    alert("No tienes permisos para gestionar asistencia médica.");
+    return;
+  }
+
+  const { docId, groupId } = getGrupoActualIds();
+  const idGrupo = docId || groupId;
+  if (!idGrupo) {
+    alert("No se pudo identificar el grupo.");
+    return;
+  }
+
+  window.open(
+    `gestion-asistencia.html?id=${encodeURIComponent(idGrupo)}`,
     "_blank",
     "noopener"
   );
