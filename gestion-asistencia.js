@@ -239,24 +239,56 @@ function mostrarPdf(mensaje = "") {
   for (const documento of documentos) {
     const { referencia, nombre, detalle } = documento;
     const fila = document.createElement("li");
-    const boton = document.createElement("button");
-    boton.type = "button";
-    boton.textContent = "Abrir PDF";
-    boton.setAttribute("aria-label", `Abrir ${nombre}`);
-    boton.disabled = !disponible;
-    boton.addEventListener("click", () => abrirPdf(referencia));
-    const eliminar = document.createElement("button");
-    eliminar.type = "button";
-    eliminar.textContent = "Eliminar";
-    eliminar.setAttribute("aria-label", `Eliminar ${nombre} (${detalle})`);
-    eliminar.disabled = !disponible;
-    eliminar.addEventListener("click", () => eliminarPdf(documento));
+    const boton = botonIconoPdf(
+      "Ver PDF", `Ver ${nombre} (${detalle})`,
+      "M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z M15 12a3 3 0 1 0-6 0 3 3 0 0 0 6 0z",
+      disponible, () => abrirPdf(referencia)
+    );
+    const eliminar = botonIconoPdf(
+      "Eliminar PDF", `Eliminar ${nombre} (${detalle})`,
+      "M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13 M10 10v7 M14 10v7",
+      disponible, () => eliminarPdf(documento)
+    );
     const informacion = document.createElement("small");
     informacion.textContent = detalle;
     fila.append(document.createTextNode(nombre + " "), informacion,
       document.createTextNode(" "), boton, document.createTextNode(" "), eliminar);
     lista.append(fila);
   }
+}
+
+function botonIconoPdf(accion, etiqueta, trazado, disponible, ejecutar) {
+  const boton = document.createElement("button");
+  boton.type = "button";
+  boton.title = accion;
+  boton.setAttribute("aria-label", etiqueta);
+  boton.disabled = !disponible;
+  Object.assign(boton.style, {
+    display: "inline-grid",
+    placeItems: "center",
+    width: "36px",
+    height: "36px",
+    padding: "0",
+    verticalAlign: "middle"
+  });
+
+  const svg = "http://www.w3.org/2000/svg";
+  const icono = document.createElementNS(svg, "svg");
+  icono.setAttribute("viewBox", "0 0 24 24");
+  icono.setAttribute("width", "18");
+  icono.setAttribute("height", "18");
+  icono.setAttribute("fill", "none");
+  icono.setAttribute("stroke", "currentColor");
+  icono.setAttribute("stroke-width", "1.8");
+  icono.setAttribute("stroke-linecap", "round");
+  icono.setAttribute("stroke-linejoin", "round");
+  icono.setAttribute("aria-hidden", "true");
+  const linea = document.createElementNS(svg, "path");
+  linea.setAttribute("d", trazado);
+  icono.append(linea);
+  boton.append(icono);
+  boton.addEventListener("click", ejecutar);
+  return boton;
 }
 
 function datosPdf(referencia, metadata) {
