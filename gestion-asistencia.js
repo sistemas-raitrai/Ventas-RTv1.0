@@ -136,12 +136,9 @@ function celda(fila, contenido) {
 function renderizar() {
   const modalidad = proveedor($("compania").value);
   $("campoGrupal").hidden = modalidad !== "universal";
-  $("campoCodigoCoordinador").hidden = modalidad !== "assist_card";
+  $("campoCodigoCoordinador").hidden = false;
   $("codigoCoordinador").value = contexto.individuales[CLAVE_CODIGO_COORDINADOR] || "";
-  $("estadoCoordinador").hidden = modalidad === "assist_card";
-  $("estadoCoordinador").textContent = modalidad === "universal"
-    ? "Código grupal: " + (texto($("codigoGrupal").value) || "Pendiente")
-    : "Selecciona una compañía para asignar el código.";
+  $("estadoCoordinador").hidden = true;
   $("importacion").hidden = modalidad !== "assist_card";
   $("guardar").disabled = !modalidad;
   $("guardar").textContent = "Guardar asistencia médica";
@@ -209,7 +206,7 @@ async function iniciar(user, revisionSesion) {
     manager, grupo, operativo, refAsistencia,
     seguro, uid: user.uid, version: datos.version || 0,
     proveedorGuardado: datos.proveedor || "",
-    hayCodigos: Boolean(datos.codigoGrupal || Object.keys(datos.individuales || {}).length),
+    hayCodigos: Boolean(datos.codigoGrupal || Object.keys(datos.individuales || {}).some((clave) => clave !== CLAVE_CODIGO_COORDINADOR)),
     individuales: Object.assign(Object.create(null), datos.individuales || {}),
     revision: []
   };
@@ -541,13 +538,15 @@ async function guardar() {
   if (!modalidad || compania.length > 120) throw new Error("Selecciona una compañía admitida.");
   const cambiaProveedor = Boolean(actual.proveedorGuardado && modalidad !== actual.proveedorGuardado);
   if (cambiaProveedor && actual.hayCodigos && !window.confirm(
-    "Cambiar de compañía reemplazará los códigos guardados para la compañía anterior. ¿Continuar?"
+    "Cambiar de compañía reemplazará los códigos de pasajeros guardados para la compañía anterior. Revisa si corresponde actualizar el código del coordinador. ¿Continuar?"
   )) return;
 
   const codigoGrupal = modalidad === "universal" ? texto($("codigoGrupal").value) : "";
   const individuales = modalidad === "assist_card"
     ? Object.fromEntries(Object.entries(actual.individuales).filter(([, codigo]) => codigo))
     : {};
+  const codigoCoordinador = texto(actual.individuales[CLAVE_CODIGO_COORDINADOR]);
+  if (codigoCoordinador) individuales[CLAVE_CODIGO_COORDINADOR] = codigoCoordinador;
   if (actual.revision.length) throw new Error("Aplica la vista previa del Excel antes de guardar o descártala.");
   $("controles").disabled = true;
   mostrarEstado("Guardando…");
@@ -587,7 +586,7 @@ async function guardar() {
     actual.version += 1;
     actual.seguro = compania;
     actual.proveedorGuardado = modalidad;
-    actual.hayCodigos = Boolean(codigoGrupal || Object.keys(individuales).length);
+    actual.hayCodigos = Boolean(codigoGrupal || Object.keys(individuales).some((clave) => clave !== CLAVE_CODIGO_COORDINADOR));
     actual.individuales = Object.assign(Object.create(null), individuales);
     $("seguroActual").textContent = "En Grupos figura " + compania + ".";
     if (modalidad === "assist_card") $("codigoGrupal").value = "";
@@ -611,7 +610,7 @@ $("compania").addEventListener("input", () => {
 });
 $("codigoGrupal").addEventListener("input", renderizar);
 $("codigoCoordinador").addEventListener("input", (event) => {
-  if (!contexto || proveedor($("compania").value) !== "assist_card") return;
+  if (!contexto) return;
   contexto.individuales[CLAVE_CODIGO_COORDINADOR] = texto(event.target.value);
 });
 $("plantilla").addEventListener("click", () => {
