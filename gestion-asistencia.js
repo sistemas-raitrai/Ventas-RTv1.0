@@ -1,0 +1,410 @@
+import { auth, db, getVentasUser } from "./firebase-init.js";
+import {
+  crearInscripcionesManager,
+  camposPasajero,
+  esPersonaViajeraConteo
+} from "./inscripciones-manager.js";
+import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.7.3/firebase-auth.js";
+import {
+  collection, doc, getDocs, getDocFromServer, query, where, limit,
+  runTransaction, serverTimestamp
+} from "https://www.gstatic.com/firebasejs/11.7.3/firebase-firestore.js";
+
+const COLECCION = "ventas_asistencia_medica";
+const CUENTAS = new Set(["sistemas@raitrai.cl", "administracion@raitrai.cl"]);
+const COLUMNAS = ["Nombres", "Apellidos", "RUT", "Código de asistencia"];
+const $ = (id) => document.getElementById(id);
+const texto = (valor) => String(valor ?? "").trim();
+const clave = (valor) => texto(valor).normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+  .toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+let sesion = 0;
+let contexto;
+
+function mostrarEstado(mensaje, error = false) {
+  $("estado").textContent = mensaje;
+  $("estado").dataset.error = String(error);
+}
+
+function proveedor(valor) {
+  const nombre = clave(valor);
+  if (/^assist\s*card(?: |$)/.test(nombre)) return "assist_card";
+  if (/^universal(?: assistance)?(?: |$)/.test(nombre)) return "universal";
+  return "";
+}
+
+function rutNormalizado(valor) {
+  const limpio = texto(valor).toUpperCase().replace(/[.\s-]/g, "");
+  if (!/^\d{6,9}[0-9K]$/.test(limpio)) return "";
+  const cuerpo = limpio.slice(0, -1).replace(/^0+(?=\d)/, "");
+  let suma = 0;
+  let factor = 2;
+  for (const digito of [...cuerpo].reverse()) {
+    suma += Number(digito) * factor;
+    factor = factor === 7 ? 2 : factor + 1;
+  }
+  const resto = 11 - (suma % 11);
+  const dv = resto === 11 ? "0" : resto === 10 ? "K" : String(resto);
+  return dv === limpio.at(-1) ? cuerpo + dv : "";
+}
+
+function agregarAlIndice(indice, llave, valor) {
+  if (!llave) return;
+  if (!indice.has(llave)) indice.set(llave, []);
+  indice.get(llave).push(valor);
+}
+
+function prepararPasajeros(nomina) {
+  const porRut = new Map();
+  const porId = new Map();
+  const pasajeros = nomina.filter(esPersonaViajeraConteo).map((item) => {
+    const documento = texto(camposPasajero.documento(item));
+    const tipo = clave(item.tipoDocumento || item.identificacion?.tipoDocumento);
+    const pasajero = {
+      id: texto(item.id),
+      nombre: [camposPasajero.nombres(item), camposPasajero.apellidos(item)].map(texto).filter(Boolean).join(" "),
+      documento,
+      rut: tipo.includes("pasap") ? "" : rutNormalizado(documento)
+    };
+    agregarAlIndice(porRut, pasajero.rut, pasajero);
+    agregarAlIndice(porId, pasajero.id, pasajero);
+    return pasajero;
+  });
+  for (const pasajero of pasajeros) {
+    if (pasajero.rut && porRut.get(pasajero.rut).length === 1) {
+      pasajero.llave = "rut_" + pasajero.rut;
+    } else if (pasajero.id && porId.get(pasajero.id).length === 1) {
+      pasajero.llave = "id_" + pasajero.id;
+    }
+  }
+  pasajeros.sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
+  return { pasajeros, porRut };
+}
+
+async function encontrarGrupoOperativo(grupo) {
+  const numero = texto(grupo.data?.numeroNegocio);
+  const ano = texto(grupo.data?.anoViaje);
+  if (!numero || !ano) throw new Error("La nómina debe tener número de negocio y año de viaje.");
+  const valoresNumero = /^\d+$/.test(numero) && Number.isSafeInteger(Number(numero))
+    ? [numero, Number(numero)] : [numero];
+  const valoresAno = /^\d{4}$/.test(ano) ? [ano, Number(ano)] : [ano];
+  const resultados = await Promise.all(valoresNumero.flatMap((negocio) =>
+    valoresAno.map((anoViaje) => getDocs(query(
+      collection(db, "grupos"),
+      where("numeroNegocio", "==", negocio),
+      where("anoViaje", "==", anoViaje),
+      limit(2)
+    )))
+  ));
+  const coincidencias = new Map(resultados.flatMap((resultado) =>
+    resultado.docs.map((snapshot) => [snapshot.id, snapshot.ref])
+  ));
+  if (coincidencias.size !== 1) {
+    throw new Error(coincidencias.size
+      ? "Hay varios grupos operativos con ese negocio y año. Revisa la coincidencia en Grupos."
+      : "No se encontró un grupo operativo con el mismo negocio y año de la nómina.");
+  }
+  return { ref: coincidencias.values().next().value, numero, ano };
+}
+
+function codigoIndividual(pasajero) {
+  return pasajero.llave ? contexto.individuales[pasajero.llave] || "" : "";
+}
+
+function actualizarResumen() {
+  const modalidad = proveedor($("compania").value);
+  const total = contexto.pasajeros.length;
+  const listos = modalidad === "universal"
+    ? (texto($("codigoGrupal").value) ? total : 0)
+    : modalidad === "assist_card" ? contexto.pasajeros.filter(codigoIndividual).length : 0;
+  $("resumen").textContent = modalidad
+    ? `${total} viajeros · ${listos} con código · ${total - listos} pendientes`
+    : `${total} viajeros · Selecciona una compañía para asignar códigos.`;
+}
+
+function celda(fila, contenido) {
+  const td = fila.insertCell();
+  if (typeof contenido === "string") td.textContent = contenido;
+  else td.append(contenido);
+}
+
+function renderizar() {
+  const modalidad = proveedor($("compania").value);
+  $("campoGrupal").hidden = modalidad !== "universal";
+  $("importacion").hidden = modalidad !== "assist_card";
+  $("guardar").disabled = !modalidad;
+  $("guardar").textContent = "Guardar asistencia médica";
+  const cuerpo = $("pasajeros");
+  cuerpo.replaceChildren();
+  for (const pasajero of contexto.pasajeros) {
+    const fila = cuerpo.insertRow();
+    celda(fila, pasajero.nombre || "Pasajero");
+    celda(fila, pasajero.documento || "Sin documento");
+    if (modalidad !== "assist_card" || !pasajero.llave) {
+      celda(fila, modalidad === "universal"
+        ? texto($("codigoGrupal").value) || "Pendiente"
+        : modalidad === "assist_card" ? "Revisar identificación" : "—");
+      continue;
+    }
+    const input = document.createElement("input");
+    input.maxLength = 120;
+    input.autocomplete = "off";
+    input.setAttribute("aria-label", "Código de " + (pasajero.nombre || pasajero.documento || "pasajero"));
+    input.value = codigoIndividual(pasajero);
+    input.addEventListener("input", () => {
+      contexto.individuales[pasajero.llave] = texto(input.value);
+      limpiarRevision();
+      actualizarResumen();
+    });
+    celda(fila, input);
+  }
+  actualizarResumen();
+}
+
+function limpiarRevision() {
+  contexto.revision = [];
+  $("revision").hidden = true;
+  $("detalleExcel").replaceChildren();
+  $("excel").value = "";
+}
+
+async function iniciar(user, revisionSesion) {
+  if (!user) throw new Error("Inicia sesión en Sistema Ventas RT para continuar.");
+  if (!user.emailVerified || !CUENTAS.has(user.email)) {
+    throw new Error("Esta cuenta no tiene acceso a la gestión de asistencia médica.");
+  }
+  const id = texto(new URLSearchParams(location.search).get("id"));
+  if (!id || id.includes("/")) throw new Error("Abre esta pantalla desde el detalle de Gestión Nómina.");
+  $("volver").href = "./gestion-nomina.html?grupo=" + encodeURIComponent(id);
+
+  const manager = crearInscripcionesManager({
+    db,
+    usuario: { email: user.email, ...await getVentasUser(user.email) }
+  });
+  const grupo = await manager.resolverGrupo(id);
+  if (!grupo?.docId) throw new Error("No se pudo resolver la nómina del grupo.");
+  const [operativo, nomina] = await Promise.all([
+    encontrarGrupoOperativo(grupo),
+    manager.cargarNomina(grupo)
+  ]);
+  const refAsistencia = doc(db, COLECCION, operativo.ref.id);
+  const [grupoSnap, asistenciaSnap] = await Promise.all([
+    getDocFromServer(operativo.ref),
+    getDocFromServer(refAsistencia)
+  ]);
+  if (revisionSesion !== sesion) return;
+  if (!grupoSnap.exists()) throw new Error("El grupo operativo ya no está disponible.");
+  const seguro = texto(grupoSnap.data().asistenciaEnViajes);
+  const datos = asistenciaSnap.data() || {};
+  contexto = {
+    ...prepararPasajeros(nomina),
+    manager, grupo, operativo, refAsistencia,
+    seguro, uid: user.uid, version: datos.version || 0,
+    proveedorGuardado: datos.proveedor || "",
+    hayCodigos: Boolean(datos.codigoGrupal || Object.keys(datos.individuales || {}).length),
+    individuales: Object.assign(Object.create(null), datos.individuales || {}),
+    revision: []
+  };
+  $("grupo").textContent = `${grupoSnap.data().nombreGrupo || grupo.data?.nombreGrupo || "Grupo"} · Negocio ${operativo.numero} · ${operativo.ano}`;
+  $("seguroActual").textContent = "En Grupos figura " + (seguro || "sin compañía asignada") + ".";
+  $("compania").value = seguro;
+  $("codigoGrupal").value = datos.codigoGrupal || "";
+  limpiarRevision();
+  renderizar();
+  $("formulario").hidden = false;
+  mostrarEstado("");
+}
+
+function hojaExcel() {
+  if (!globalThis.XLSX) throw new Error("No se pudo cargar la herramienta de Excel. Recarga la página.");
+  return globalThis.XLSX;
+}
+
+function descargarPlantilla() {
+  const XLSX = hojaExcel();
+  const libro = XLSX.utils.book_new();
+  const hoja = XLSX.utils.aoa_to_sheet([COLUMNAS]);
+  hoja["!cols"] = [{ wch: 24 }, { wch: 24 }, { wch: 18 }, { wch: 25 }];
+  XLSX.utils.book_append_sheet(libro, hoja, "Assist Card");
+  XLSX.writeFile(libro, "plantilla-assist-card.xlsx");
+}
+
+function revisarFilas(filas, actual) {
+  const columnas = filas[0]?.map(clave) || [];
+  const rutIdx = columnas.indexOf("rut");
+  const codigoIdx = columnas.indexOf("codigo de asistencia");
+  if (rutIdx < 0 || codigoIdx < 0 || columnas.lastIndexOf("rut") !== rutIdx ||
+      columnas.lastIndexOf("codigo de asistencia") !== codigoIdx) {
+    throw new Error("La primera fila debe incluir una columna RUT y una columna Código de asistencia.");
+  }
+  const registros = filas.slice(1).map((fila, i) => ({
+    numero: i + 2,
+    vacia: fila.every((valor) => !texto(valor)),
+    rut: rutNormalizado(fila[rutIdx]),
+    codigo: texto(fila[codigoIdx])
+  })).filter((registro) => !registro.vacia);
+  const repetidos = new Map();
+  for (const registro of registros) agregarAlIndice(repetidos, registro.rut, registro);
+  return registros.map((registro) => {
+    const coincidencias = actual.porRut.get(registro.rut) || [];
+    const pasajero = coincidencias[0];
+    let problema = "";
+    if (!registro.rut) problema = "RUT vacío o inválido";
+    else if (repetidos.get(registro.rut).length > 1) problema = "RUT repetido en el Excel";
+    else if (coincidencias.length > 1) problema = "RUT repetido en la nómina";
+    else if (!pasajero) problema = "RUT sin coincidencia entre viajeros confirmados";
+    else if (!registro.codigo || registro.codigo.length > 120) problema = "Código vacío o superior a 120 caracteres";
+    return { ...registro, pasajero, problema };
+  });
+}
+
+async function revisarExcel(archivo) {
+  if (!archivo || proveedor($("compania").value) !== "assist_card") return;
+  const actual = contexto;
+  limpiarRevision();
+  $("controles").disabled = true;
+  mostrarEstado("Revisando Excel…");
+  try {
+    if (archivo.size > 5 * 1024 * 1024) throw new Error("El archivo supera los 5 MB.");
+    const XLSX = hojaExcel();
+    const libro = XLSX.read(await archivo.arrayBuffer(), { type: "array", sheetRows: 5002 });
+    if (actual !== contexto) return;
+    const hoja = libro.Sheets[libro.SheetNames[0]];
+    if (!hoja) throw new Error("El Excel no contiene una hoja para importar.");
+    const filas = XLSX.utils.sheet_to_json(hoja, { header: 1, defval: "", raw: false });
+    if (filas.length > 5001) throw new Error("El Excel supera las 5.000 filas de datos.");
+    const revision = revisarFilas(filas, actual);
+    actual.revision = revision.filter((fila) => !fila.problema);
+    const llaves = new Set(actual.revision.map((fila) => fila.pasajero.llave));
+    const pendientes = actual.pasajeros.filter((pasajero) =>
+      !llaves.has(pasajero.llave) && !codigoIndividual(pasajero)
+    ).length;
+    $("resumenExcel").textContent =
+      `${llaves.size} coincidencias · ${revision.length - llaves.size} filas con observaciones · ${pendientes} viajeros seguirían pendientes.`;
+    const lista = document.createDocumentFragment();
+    for (const fila of revision) {
+      const li = document.createElement("li");
+      const anterior = fila.pasajero ? codigoIndividual(fila.pasajero) : "";
+      li.textContent = fila.problema
+        ? `Fila ${fila.numero} · ${fila.problema}`
+        : `Fila ${fila.numero} · ${fila.pasajero.nombre} · ${fila.codigo}${anterior && anterior !== fila.codigo ? ` (reemplaza ${anterior})` : ""}`;
+      lista.append(li);
+    }
+    $("detalleExcel").replaceChildren(lista);
+    $("aplicar").disabled = !actual.revision.length;
+    $("revision").hidden = false;
+    mostrarEstado("");
+  } finally {
+    $("controles").disabled = false;
+  }
+}
+
+async function guardar() {
+  const actual = contexto;
+  const compania = texto($("compania").value);
+  const modalidad = proveedor(compania);
+  if (!modalidad || compania.length > 120) throw new Error("Selecciona una compañía admitida.");
+  const cambiaProveedor = Boolean(actual.proveedorGuardado && modalidad !== actual.proveedorGuardado);
+  if (cambiaProveedor && actual.hayCodigos && !window.confirm(
+    "Cambiar de compañía reemplazará los códigos guardados para la compañía anterior. ¿Continuar?"
+  )) return;
+
+  const codigoGrupal = modalidad === "universal" ? texto($("codigoGrupal").value) : "";
+  const individuales = modalidad === "assist_card"
+    ? Object.fromEntries(Object.entries(actual.individuales).filter(([, codigo]) => codigo))
+    : {};
+  if (actual.revision.length) throw new Error("Aplica la vista previa del Excel antes de guardar o descártala.");
+  $("controles").disabled = true;
+  mostrarEstado("Guardando…");
+  try {
+    const vigentes = prepararPasajeros(await actual.manager.cargarNomina(actual.grupo)).pasajeros;
+    if (actual !== contexto || auth.currentUser?.uid !== actual.uid) return;
+    const firma = (pasajeros) => JSON.stringify(pasajeros.map((p) =>
+      JSON.stringify([p.id, p.documento, p.llave])
+    ).sort());
+    if (firma(vigentes) !== firma(actual.pasajeros)) {
+      throw new Error("La nómina cambió. Recarga la página para revisar los viajeros actuales.");
+    }
+
+    await runTransaction(db, async (tx) => {
+      const grupoSnap = await tx.get(actual.operativo.ref);
+      const asistenciaSnap = await tx.get(actual.refAsistencia);
+      const datosGrupo = grupoSnap.data();
+      if (!datosGrupo || texto(datosGrupo.numeroNegocio) !== actual.operativo.numero ||
+          texto(datosGrupo.anoViaje) !== actual.operativo.ano ||
+          texto(datosGrupo.asistenciaEnViajes) !== actual.seguro ||
+          (asistenciaSnap.data()?.version || 0) !== actual.version) {
+        throw new Error("El grupo o sus códigos cambiaron. Recarga la página antes de guardar.");
+      }
+      if (compania !== actual.seguro) {
+        tx.update(actual.operativo.ref, { asistenciaEnViajes: compania });
+      }
+      tx.set(actual.refAsistencia, {
+        proveedor: modalidad,
+        codigoGrupal,
+        individuales,
+        actualizadoPor: actual.uid,
+        actualizadoEn: serverTimestamp(),
+        version: actual.version + 1
+      });
+    });
+    if (actual !== contexto) return;
+    actual.version += 1;
+    actual.seguro = compania;
+    actual.proveedorGuardado = modalidad;
+    actual.hayCodigos = Boolean(codigoGrupal || Object.keys(individuales).length);
+    actual.individuales = Object.assign(Object.create(null), individuales);
+    $("seguroActual").textContent = "En Grupos figura " + compania + ".";
+    if (modalidad === "assist_card") $("codigoGrupal").value = "";
+    renderizar();
+    mostrarEstado("Asistencia médica guardada.");
+  } finally {
+    $("controles").disabled = false;
+  }
+}
+
+function informarError(error) {
+  mostrarEstado(error.message || "No se pudo completar la operación.", true);
+}
+
+let modalidadAnterior = "";
+$("compania").addEventListener("input", () => {
+  const modalidad = proveedor($("compania").value);
+  if (modalidad !== modalidadAnterior) limpiarRevision();
+  modalidadAnterior = modalidad;
+  renderizar();
+});
+$("codigoGrupal").addEventListener("input", renderizar);
+$("plantilla").addEventListener("click", () => {
+  try { descargarPlantilla(); } catch (error) { informarError(error); }
+});
+$("excel").addEventListener("change", (event) => {
+  revisarExcel(event.target.files[0]).catch(informarError);
+});
+$("descartar").addEventListener("click", limpiarRevision);
+$("aplicar").addEventListener("click", () => {
+  const total = contexto.revision.length;
+  for (const fila of contexto.revision) contexto.individuales[fila.pasajero.llave] = fila.codigo;
+  limpiarRevision();
+  renderizar();
+  mostrarEstado(`${total} códigos incorporados al formulario. Guarda para confirmar.`);
+});
+$("formulario").addEventListener("submit", (event) => {
+  event.preventDefault();
+  guardar().catch(informarError);
+});
+
+onAuthStateChanged(auth, async (user) => {
+  contexto = null;
+  $("formulario").hidden = true;
+  $("pasajeros").replaceChildren();
+  $("grupo").textContent = "";
+  $("controles").disabled = false;
+  const revisionSesion = ++sesion;
+  try {
+    await iniciar(user, revisionSesion);
+    if (revisionSesion === sesion) modalidadAnterior = proveedor($("compania").value);
+  } catch (error) {
+    if (revisionSesion === sesion) informarError(error);
+  }
+});
