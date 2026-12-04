@@ -12221,9 +12221,7 @@ function abrirFichasMedicasGrupo() {
 }
 
 function puedeGestionarAsistencia() {
-  const cuenta = auth.currentUser;
-  return cuenta?.emailVerified === true &&
-    ["sistemas@raitrai.cl", "administracion@raitrai.cl"].includes(cuenta.email);
+  return Boolean(auth.currentUser);
 }
 
 function abrirGestionAsistencia() {
