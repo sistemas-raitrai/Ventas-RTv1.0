@@ -86,10 +86,7 @@ function prepararPasajeros(nomina) {
   return { pasajeros, porRut };
 }
 
-async function encontrarGrupoOperativo(grupo) {
-  const numero = texto(grupo.data?.numeroNegocio);
-  const ano = texto(grupo.data?.anoViaje);
-  if (!numero || !ano) throw new Error("La nómina debe tener número de negocio y año de viaje.");
+async function buscarGruposPorNegocio(numero, ano) {
   const valoresNumero = /^\d+$/.test(numero) && Number.isSafeInteger(Number(numero))
     ? [numero, Number(numero)] : [numero];
   const valoresAno = /^\d{4}$/.test(ano) ? [ano, Number(ano)] : [ano];
@@ -101,15 +98,51 @@ async function encontrarGrupoOperativo(grupo) {
       limit(2)
     )))
   ));
-  const coincidencias = new Map(resultados.flatMap((resultado) =>
+  return [...new Map(resultados.flatMap((resultado) =>
     resultado.docs.map((snapshot) => [snapshot.id, snapshot.ref])
-  ));
-  if (coincidencias.size !== 1) {
-    throw new Error(coincidencias.size
-      ? "Hay varios grupos operativos con ese negocio y año. Revisa la coincidencia en Grupos."
-      : "No se encontró un grupo operativo con el mismo negocio y año de la nómina.");
+  )).values()];
+}
+
+async function encontrarGrupoOperativo(grupo) {
+  const numero = texto(grupo.data?.numeroNegocio);
+  const ano = texto(grupo.data?.anoViaje);
+  if (!numero || !ano) throw new Error("La nómina debe tener número de negocio y año de viaje.");
+  const exactos = await buscarGruposPorNegocio(numero, ano);
+  if (exactos.length > 1) {
+    throw new Error("Hay varios grupos operativos con ese negocio y año. Revisa la coincidencia en Grupos.");
   }
-  return { ref: coincidencias.values().next().value, numero, ano };
+  if (exactos.length === 1) {
+    return { idAsistencia: exactos[0].id, registros: [{ ref: exactos[0], numero }], numero, ano };
+  }
+  if (!/^\d+(?:\s*-\s*\d+)+$/.test(numero) || !/^\d{4}$/.test(ano)) {
+    throw new Error("No se encontró un grupo operativo con el mismo negocio y año de la nómina.");
+  }
+
+  const negocios = numero.split("-").map(texto);
+  if (new Set(negocios).size !== negocios.length) {
+    throw new Error("El número de negocio combinado contiene negocios repetidos.");
+  }
+  const registros = await Promise.all(negocios.map(async (negocio) => {
+    const coincidencias = await buscarGruposPorNegocio(negocio, ano);
+    if (coincidencias.length !== 1) {
+      throw new Error(coincidencias.length
+        ? `Hay más de un grupo operativo para el negocio ${negocio} en ${ano}.`
+        : `No se encontró el grupo operativo del negocio ${negocio} en ${ano}.`);
+    }
+    return { ref: coincidencias[0], numero: negocio };
+  }));
+  const idAsistencia = "fusion_" + ano + "_" + [...negocios].sort().join("-");
+  return { idAsistencia, registros, numero, ano };
+}
+
+function descripcionSeguro(registros) {
+  const valores = new Set(registros.map(({ seguro }) => seguro));
+  if (valores.size === 1) {
+    return "En Grupos figura " + (registros[0].seguro || "sin compañía asignada") + ".";
+  }
+  return "Seguro Médico por negocio: " + registros.map(({ numero, seguro }) =>
+    `${numero}: ${seguro || "sin asignar"}`
+  ).join(" · ") + ". Al guardar, se aplicará la compañía seleccionada a todos.";
 }
 
 function codigoIndividual(pasajero) {
@@ -192,26 +225,37 @@ async function iniciar(user, revisionSesion) {
     encontrarGrupoOperativo(grupo),
     manager.cargarNomina(grupo)
   ]);
-  const refAsistencia = doc(db, COLECCION, operativo.ref.id);
-  const [grupoSnap, asistenciaSnap] = await Promise.all([
-    getDocFromServer(operativo.ref),
+  const refAsistencia = doc(db, COLECCION, operativo.idAsistencia);
+  const [gruposSnap, asistenciaSnap] = await Promise.all([
+    Promise.all(operativo.registros.map(({ ref }) => getDocFromServer(ref))),
     getDocFromServer(refAsistencia)
   ]);
   if (revisionSesion !== sesion) return;
-  if (!grupoSnap.exists()) throw new Error("El grupo operativo ya no está disponible.");
-  const seguro = texto(grupoSnap.data().asistenciaEnViajes);
+  if (gruposSnap.some((snapshot) => !snapshot.exists())) {
+    throw new Error("Uno de los grupos operativos ya no está disponible.");
+  }
+  operativo.registros.forEach((registro, indice) => {
+    const datosGrupo = gruposSnap[indice].data();
+    if (texto(datosGrupo.numeroNegocio) !== registro.numero ||
+        texto(datosGrupo.anoViaje) !== operativo.ano) {
+      throw new Error("Uno de los grupos operativos cambió. Recarga la página.");
+    }
+    registro.seguro = texto(datosGrupo.asistenciaEnViajes);
+  });
+  const seguros = [...new Set(operativo.registros.map(({ seguro }) => seguro).filter(Boolean))];
+  const seguro = seguros.length === 1 ? seguros[0] : "";
   const datos = asistenciaSnap.data() || {};
   contexto = {
     ...prepararPasajeros(nomina),
     manager, grupo, operativo, refAsistencia,
-    seguro, uid: user.uid, version: datos.version || 0,
+    uid: user.uid, version: datos.version || 0,
     proveedorGuardado: datos.proveedor || "",
     hayCodigos: Boolean(datos.codigoGrupal || Object.keys(datos.individuales || {}).some((clave) => clave !== CLAVE_CODIGO_COORDINADOR)),
     individuales: Object.assign(Object.create(null), datos.individuales || {}),
     revision: []
   };
-  $("grupo").textContent = `${grupoSnap.data().nombreGrupo || grupo.data?.nombreGrupo || "Grupo"} · Negocio ${operativo.numero} · ${operativo.ano}`;
-  $("seguroActual").textContent = "En Grupos figura " + (seguro || "sin compañía asignada") + ".";
+  $("grupo").textContent = `${grupo.data?.nombreGrupo || gruposSnap[0].data().nombreGrupo || "Grupo"} · Negocio ${operativo.numero} · ${operativo.ano}`;
+  $("seguroActual").textContent = descripcionSeguro(operativo.registros);
   $("compania").value = seguro;
   $("codigoGrupal").value = datos.codigoGrupal || "";
   limpiarRevision();
@@ -223,7 +267,7 @@ async function iniciar(user, revisionSesion) {
 
 function carpetaPdf(actual) {
   return refStorage(getStorage(auth.app),
-    `ventas/asistencia-medica/${actual.operativo.ref.id}`);
+    `ventas/asistencia-medica/${actual.operativo.idAsistencia}`);
 }
 
 function mostrarPdf(mensaje = "") {
@@ -561,17 +605,19 @@ async function guardar() {
     }
 
     await runTransaction(db, async (tx) => {
-      const grupoSnap = await tx.get(actual.operativo.ref);
+      const gruposSnap = await Promise.all(actual.operativo.registros.map(({ ref }) => tx.get(ref)));
       const asistenciaSnap = await tx.get(actual.refAsistencia);
-      const datosGrupo = grupoSnap.data();
-      if (!datosGrupo || texto(datosGrupo.numeroNegocio) !== actual.operativo.numero ||
+      const gruposCambiaron = actual.operativo.registros.some((registro, indice) => {
+        const datosGrupo = gruposSnap[indice].data();
+        return !datosGrupo || texto(datosGrupo.numeroNegocio) !== registro.numero ||
           texto(datosGrupo.anoViaje) !== actual.operativo.ano ||
-          texto(datosGrupo.asistenciaEnViajes) !== actual.seguro ||
-          (asistenciaSnap.data()?.version || 0) !== actual.version) {
+          texto(datosGrupo.asistenciaEnViajes) !== registro.seguro;
+      });
+      if (gruposCambiaron || (asistenciaSnap.data()?.version || 0) !== actual.version) {
         throw new Error("El grupo o sus códigos cambiaron. Recarga la página antes de guardar.");
       }
-      if (compania !== actual.seguro) {
-        tx.update(actual.operativo.ref, { asistenciaEnViajes: compania });
+      for (const { ref, seguro } of actual.operativo.registros) {
+        if (compania !== seguro) tx.update(ref, { asistenciaEnViajes: compania });
       }
       tx.set(actual.refAsistencia, {
         proveedor: modalidad,
@@ -584,11 +630,11 @@ async function guardar() {
     });
     if (actual !== contexto) return;
     actual.version += 1;
-    actual.seguro = compania;
+    for (const registro of actual.operativo.registros) registro.seguro = compania;
     actual.proveedorGuardado = modalidad;
     actual.hayCodigos = Boolean(codigoGrupal || Object.keys(individuales).some((clave) => clave !== CLAVE_CODIGO_COORDINADOR));
     actual.individuales = Object.assign(Object.create(null), individuales);
-    $("seguroActual").textContent = "En Grupos figura " + compania + ".";
+    $("seguroActual").textContent = descripcionSeguro(actual.operativo.registros);
     if (modalidad === "assist_card") $("codigoGrupal").value = "";
     renderizar();
     mostrarEstado("Asistencia médica guardada.");
