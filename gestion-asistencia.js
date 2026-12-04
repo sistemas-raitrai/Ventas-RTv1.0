@@ -11,7 +11,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/11.7.3/firebase-firestore.js";
 
 import {
-  getStorage, ref as refStorage, getMetadata, listAll, uploadBytes, getBlob
+  getStorage, ref as refStorage, getMetadata, listAll, uploadBytes, getBlob, deleteObject
 } from "https://www.gstatic.com/firebasejs/11.7.3/firebase-storage.js";
 
 const LIMITE_PDF = 20 * 1024 * 1024;
@@ -236,7 +236,8 @@ function mostrarPdf(mensaje = "") {
   const lista = $("documentosPdf");
   lista.replaceChildren();
   lista.hidden = !documentos.length;
-  for (const { referencia, nombre } of documentos) {
+  for (const documento of documentos) {
+    const { referencia, nombre, detalle } = documento;
     const fila = document.createElement("li");
     const boton = document.createElement("button");
     boton.type = "button";
@@ -244,15 +245,33 @@ function mostrarPdf(mensaje = "") {
     boton.setAttribute("aria-label", `Abrir ${nombre}`);
     boton.disabled = !disponible;
     boton.addEventListener("click", () => abrirPdf(referencia));
-    fila.append(document.createTextNode(nombre + " "), boton);
+    const eliminar = document.createElement("button");
+    eliminar.type = "button";
+    eliminar.textContent = "Eliminar";
+    eliminar.setAttribute("aria-label", `Eliminar ${nombre} (${detalle})`);
+    eliminar.disabled = !disponible;
+    eliminar.addEventListener("click", () => eliminarPdf(documento));
+    const informacion = document.createElement("small");
+    informacion.textContent = detalle;
+    fila.append(document.createTextNode(nombre + " "), informacion,
+      document.createTextNode(" "), boton, document.createTextNode(" "), eliminar);
     lista.append(fila);
   }
 }
 
 function datosPdf(referencia, metadata) {
+  const fecha = new Date(metadata.timeCreated);
+  const fechaCarga = Number.isNaN(fecha.getTime()) ? "" : fecha.toLocaleString("es-CL", {
+    timeZone: "America/Santiago",
+    dateStyle: "short",
+    timeStyle: "short"
+  });
+  const tamano = Number.isFinite(metadata.size) ? `${Math.ceil(metadata.size / 1024)} KB` : "";
+  const identificador = referencia.name.match(/^anexo-([a-f0-9]{8})-/)?.[1] || "PDF original";
   return {
     referencia,
-    nombre: metadata.customMetadata?.nombreOriginal || referencia.name
+    nombre: metadata.customMetadata?.nombreOriginal || referencia.name,
+    detalle: [fechaCarga, tamano, identificador].filter(Boolean).join(" · ")
   };
 }
 
@@ -343,7 +362,8 @@ async function abrirPdf(referencia) {
       visor.close();
       return;
     }
-    const url = URL.createObjectURL(archivo);
+    const pdf = new Blob([archivo], { type: "application/pdf" });
+    const url = URL.createObjectURL(pdf);
     visor.location.replace(url);
     const reloj = window.setInterval(() => {
       if (!visor.closed) return;
@@ -355,6 +375,36 @@ async function abrirPdf(referencia) {
     mensaje = error.code === "storage/unauthorized"
       ? "Storage no permite abrir el PDF con esta cuenta."
       : "No se pudo abrir el PDF. Comprueba la conexión y la configuración CORS del bucket.";
+  } finally {
+    actual.pdfOcupado = false;
+    if (contexto === actual) mostrarPdf(mensaje);
+  }
+}
+
+async function eliminarPdf(documento) {
+  const actual = contexto;
+  if (!actual?.pdfConsultado || actual.pdfOcupado || !actual.documentosPdf.includes(documento)) return;
+  const { referencia, nombre, detalle } = documento;
+  if (!window.confirm(`¿Eliminar “${nombre}” de este grupo?\n${detalle}`)) return;
+
+  actual.pdfOcupado = true;
+  mostrarPdf("Eliminando PDF…");
+  let mensaje;
+  try {
+    await deleteObject(referencia);
+    actual.documentosPdf = actual.documentosPdf.filter((item) =>
+      item.referencia.fullPath !== referencia.fullPath);
+    mensaje = `Se eliminó “${nombre}”.`;
+  } catch (error) {
+    if (error.code === "storage/object-not-found") {
+      actual.documentosPdf = actual.documentosPdf.filter((item) =>
+        item.referencia.fullPath !== referencia.fullPath);
+      mensaje = `“${nombre}” ya se había eliminado.`;
+    } else {
+      mensaje = error.code === "storage/unauthorized"
+        ? "Storage no permite eliminar PDFs con esta cuenta."
+        : "No se pudo eliminar el PDF. Intenta nuevamente.";
+    }
   } finally {
     actual.pdfOcupado = false;
     if (contexto === actual) mostrarPdf(mensaje);
