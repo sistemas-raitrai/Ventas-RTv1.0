@@ -10,6 +10,11 @@ import {
   runTransaction, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/11.7.3/firebase-firestore.js";
 
+import {
+  getStorage, ref as refStorage, getMetadata, uploadBytes, getBlob
+} from "https://www.gstatic.com/firebasejs/11.7.3/firebase-storage.js";
+
+const LIMITE_PDF = 20 * 1024 * 1024;
 const COLECCION = "ventas_asistencia_medica";
 const COLUMNAS = ["Nombres", "Apellidos", "RUT", "Código de asistencia"];
 const $ = (id) => document.getElementById(id);
@@ -209,6 +214,123 @@ async function iniciar(user, revisionSesion) {
   renderizar();
   $("formulario").hidden = false;
   mostrarEstado("");
+  void consultarPdf(contexto);
+}
+
+function referenciaPdf(actual) {
+  return refStorage(getStorage(auth.app),
+    `ventas/asistencia-medica/${actual.operativo.ref.id}/documento.pdf`);
+}
+
+function mostrarPdf(mensaje = "") {
+  const actual = contexto;
+  const datos = actual?.pdf;
+  const disponible = Boolean(actual?.pdfConsultado && !actual.pdfOcupado);
+  $("archivoPdf").disabled = !disponible;
+  $("subirPdf").disabled = !disponible || !$("archivoPdf").files.length;
+  $("subirPdf").textContent = datos ? "Reemplazar PDF" : "Adjuntar PDF";
+  $("abrirPdf").hidden = !datos;
+  $("abrirPdf").disabled = !disponible;
+  $("revisarPdf").hidden = !actual || actual.pdfConsultado || actual.pdfOcupado;
+  $("estadoPdf").textContent = mensaje || (datos
+    ? datos.customMetadata?.nombreOriginal || "Documento PDF adjunto"
+    : "Sin PDF adjunto.");
+}
+
+async function consultarPdf(actual) {
+  actual.pdfOcupado = true;
+  actual.pdfConsultado = false;
+  mostrarPdf("Comprobando documento…");
+  let mensaje = "";
+  try {
+    actual.pdf = await getMetadata(referenciaPdf(actual));
+    actual.pdfConsultado = true;
+  } catch (error) {
+    if (error.code === "storage/object-not-found") {
+      actual.pdf = null;
+      actual.pdfConsultado = true;
+    } else {
+      mensaje = error.code === "storage/unauthorized"
+        ? "Storage no permite consultar el PDF con esta cuenta."
+        : "No se pudo consultar el PDF de este grupo.";
+    }
+  } finally {
+    actual.pdfOcupado = false;
+    if (contexto === actual) mostrarPdf(mensaje);
+  }
+}
+
+async function subirPdf() {
+  const actual = contexto;
+  const archivo = $("archivoPdf").files[0];
+  if (!actual?.pdfConsultado || actual.pdfOcupado || !archivo) return;
+  if (!/\.pdf$/i.test(archivo.name) || archivo.size < 5 || archivo.size > LIMITE_PDF) {
+    mostrarPdf("Selecciona un PDF válido de hasta 20 MB.");
+    return;
+  }
+  if (actual.pdf && !window.confirm("¿Reemplazar el PDF adjunto a este grupo?")) return;
+  actual.pdfOcupado = true;
+  mostrarPdf("Subiendo PDF…");
+  let mensaje = "";
+  try {
+    const encabezado = await archivo.slice(0, 5).text();
+    if (encabezado !== "%PDF-") {
+      mensaje = "El archivo seleccionado no tiene un encabezado PDF válido.";
+      return;
+    }
+    if (contexto !== actual || auth.currentUser?.uid !== actual.uid) return;
+    const { metadata } = await uploadBytes(referenciaPdf(actual), archivo, {
+      contentType: "application/pdf",
+      cacheControl: "private, no-store",
+      customMetadata: { nombreOriginal: archivo.name.slice(0, 200) }
+    });
+    actual.pdf = metadata;
+    if (contexto === actual) $("archivoPdf").value = "";
+  } catch (error) {
+    mensaje = error.code === "storage/unauthorized"
+      ? "Storage no permite subir el PDF con esta cuenta."
+      : "No se pudo subir el PDF. Intenta nuevamente.";
+  } finally {
+    actual.pdfOcupado = false;
+    if (contexto === actual) mostrarPdf(mensaje);
+  }
+}
+
+async function abrirPdf() {
+  const actual = contexto;
+  if (!actual?.pdf || actual.pdfOcupado) return;
+  const visor = window.open("about:blank", "_blank");
+  if (!visor) {
+    mostrarPdf("Permite las ventanas emergentes para abrir el PDF.");
+    return;
+  }
+  visor.opener = null;
+  visor.document.body.textContent = "Cargando documento PDF…";
+  actual.pdfOcupado = true;
+  mostrarPdf("Abriendo PDF…");
+  let mensaje = "";
+  try {
+    const archivo = await getBlob(referenciaPdf(actual), LIMITE_PDF);
+    if (contexto !== actual || auth.currentUser?.uid !== actual.uid || visor.closed) {
+      visor.close();
+      return;
+    }
+    const url = URL.createObjectURL(archivo);
+    visor.location.replace(url);
+    const reloj = window.setInterval(() => {
+      if (!visor.closed) return;
+      URL.revokeObjectURL(url);
+      window.clearInterval(reloj);
+    }, 2000);
+  } catch (error) {
+    visor.close();
+    mensaje = error.code === "storage/unauthorized"
+      ? "Storage no permite abrir el PDF con esta cuenta."
+      : "No se pudo abrir el PDF. Comprueba la conexión y la configuración CORS del bucket.";
+  } finally {
+    actual.pdfOcupado = false;
+    if (contexto === actual) mostrarPdf(mensaje);
+  }
 }
 
 function hojaExcel() {
@@ -390,9 +512,17 @@ $("formulario").addEventListener("submit", (event) => {
   guardar().catch(informarError);
 });
 
+$("archivoPdf").addEventListener("change", () => mostrarPdf());
+$("subirPdf").addEventListener("click", subirPdf);
+$("abrirPdf").addEventListener("click", abrirPdf);
+$("revisarPdf").addEventListener("click", () => {
+  if (contexto) void consultarPdf(contexto);
+});
+
 onAuthStateChanged(auth, async (user) => {
   contexto = null;
   $("formulario").hidden = true;
+  $("archivoPdf").value = "";
   $("pasajeros").replaceChildren();
   $("grupo").textContent = "";
   $("controles").disabled = false;
