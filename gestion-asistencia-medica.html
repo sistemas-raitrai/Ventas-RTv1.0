@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gestión de asistencia médica | Sistema Ventas RT</title>
+<link rel="icon" href="IMG/logo-raitrai.png">
+<style>
+:root{--rt:#642783;--ink:#24202a;--muted:#716a78;--line:#e4dce9;--bg:#f7f5f9;--ok:#16734a;--warn:#946015}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,Arial,sans-serif;background:var(--bg);color:var(--ink)}
+main{max-width:1680px;margin:auto;padding:22px}h1{font-size:25px;margin:0}h2{font-size:17px;margin:0 0 12px}p{margin:5px 0;color:var(--muted)}
+header{display:flex;align-items:center;gap:15px;margin-bottom:18px}header img{width:90px;max-height:52px;object-fit:contain}header div{flex:1}a{color:var(--rt)}
+.panel{background:white;border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:9px;margin-bottom:14px}.kpi{background:white;border:1px solid var(--line);border-radius:12px;padding:13px}.kpi strong{font-size:25px;display:block}.kpi small{color:var(--muted)}
+.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}label{display:grid;gap:4px;font-weight:650;font-size:12px}input,select,button{font:inherit;min-height:37px;border:1px solid #d8cde0;border-radius:8px;padding:7px 10px;background:#fff;color:var(--ink)}input[type=checkbox]{min-height:auto;width:17px;height:17px;accent-color:var(--rt)}button{font-weight:650;cursor:pointer}button.primary{background:var(--rt);color:white;border-color:var(--rt)}button:disabled{opacity:.48;cursor:not-allowed}button.link{border:0;padding:2px;color:var(--rt);min-height:0;text-decoration:underline;background:transparent}button:hover:not(:disabled){filter:brightness(.95)}
+.actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}.actions .push{margin-left:auto}.inline{display:flex;align-items:center;gap:6px;font-size:13px}
+.scroll{overflow:auto;max-height:70vh}.table{border-collapse:separate;border-spacing:0;width:100%;min-width:1150px;font-size:13px}.table th,.table td{padding:10px 8px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}.table th{background:#f5eff8;position:sticky;top:0;z-index:1;white-space:nowrap}.table tr:hover td{background:#faf7fc}.small{display:block;font-size:12px;color:var(--muted);margin-top:3px}.tag{display:inline-block;border-radius:20px;padding:3px 8px;background:#eee8f2;font-size:12px;font-weight:650;white-space:nowrap}.ok{background:#e4f4eb;color:var(--ok)}.warn{background:#fff2d9;color:var(--warn)}.muted{color:var(--muted)}.error{color:#a52232}#status{min-height:20px;white-space:pre-wrap}progress{width:100%;height:8px;accent-color:var(--rt)}[hidden]{display:none!important}
+dialog{width:min(1100px,95vw);max-height:92vh;border:1px solid var(--line);border-radius:15px;padding:16px;color:var(--ink);box-shadow:0 15px 80px #0003}dialog::backdrop{background:#20152c88}.dialog-head{display:flex;align-items:center;gap:8px;margin-bottom:8px}.dialog-head h2{flex:1;margin:0}iframe{width:100%;height:72vh;border:1px solid var(--line);border-radius:9px}.doclist{padding-left:20px}.doclist li{margin:7px 0;overflow-wrap:anywhere}.doclist button{margin-left:8px}.doclist small{display:block;color:var(--muted)}
+@media(max-width:600px){main{padding:10px}header{flex-wrap:wrap}header img{width:65px}h1{font-size:20px}.panel{padding:11px}.actions .push{margin-left:0}.filters{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+<!-- Versiones fijas; si la política CSP bloquea CDN, aloje estas mismas librerías localmente. -->
+<script defer src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script type="module" src="./gestion-asistencia-medica.js"></script>
+</head>
+<body>
+<main>
+<header><img src="IMG/logo-raitrai.png" alt="Rai Trai"><div><h1>Gestión de asistencia médica</h1><p>Control de códigos y documentos por grupo</p></div><a href="./gestion-nomina.html">Volver a Gestión Nómina</a></header>
+<p id="authStatus" role="status">Comprobando sesión…</p>
+<section id="app" hidden>
+<div id="kpis" class="kpis"></div>
+<section class="panel">
+<div class="filters">
+<label>Año de viaje<select id="ano"></select></label>
+<label>Destino<select id="destino"></select></label>
+<label>Hotel<select id="hotel"></select></label>
+<label>Coordinador<select id="coordinador"></select></label>
+<label>Vendedor<select id="vendedor"></select></label>
+<label>Compañía<select id="compania"></select></label>
+<label>Desde (viaje)<input id="desde" type="date"></label>
+<label>Hasta (viaje)<input id="hasta" type="date"></label>
+<label>Estado<select id="estado">
+<option value="">Todos</option><option value="completo">Completo</option><option value="pendiente">Pendiente</option><option value="codigo">Códigos pendientes</option><option value="coord">Código coordinador pendiente</option><option value="pdf">Sin PDF</option><option value="sincompania">Sin compañía</option><option value="revision">Sin verificar / revisar</option></select></label>
+<label>Buscar grupo o negocio<input id="buscar" type="search" placeholder="Colegio, curso, ID…"></label>
+</div>
+<div class="actions"><button id="limpiar">Limpiar filtros</button><button id="actualizar">Actualizar datos</button><span id="fechaRevision" class="small"></span></div>
+</section>
+<section class="panel">
+<div class="actions" style="margin-top:0">
+<label class="inline"><input type="checkbox" id="todo"> Seleccionar visibles</label>
+<span id="seleccion" class="muted"></span>
+<button id="excel" class="push">Exportar Excel</button><button id="zip" class="primary">Descargar ZIP</button><button id="pdf" class="primary">Unificar PDF</button>
+<label class="inline"><input type="checkbox" id="separadores" checked> Índice y separadores PDF</label>
+</div>
+<p id="status" aria-live="polite"></p><progress id="avance" hidden></progress>
+<div class="scroll"><table class="table"><thead><tr><th></th><th>Grupo / negocio</th><th>Fechas / destino</th><th>Hotel</th><th>Coordinador</th><th>Vendedor</th><th>Compañía</th><th>Pasajeros con código</th><th>Cód. coord.</th><th>PDF</th><th>Estado</th><th>Gestión</th></tr></thead><tbody id="filas"></tbody></table></div>
+</section>
+</section>
+</main>
+<dialog id="detalle"><div class="dialog-head"><h2 id="detalleTitulo"></h2><a id="abrirPantalla" target="_blank" rel="noopener">Abrir en pestaña</a><button id="cerrarDetalle">Cerrar y actualizar</button></div><iframe id="editor" title="Gestión de asistencia del grupo" src="about:blank"></iframe></dialog>
+<dialog id="docs"><div class="dialog-head"><h2 id="docsTitulo"></h2><button id="cerrarDocs">Cerrar</button></div><p id="docsEstado"></p><ul class="doclist" id="docsLista"></ul><button id="gestionarDocs" class="primary">Gestionar códigos y documentos</button></dialog>
+</body>
+</html>
